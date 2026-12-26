@@ -13,6 +13,11 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
       
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: 16.15.1
+
     - name: Setup environment
       run: |
         sudo apt-get update
@@ -37,11 +42,27 @@ jobs:
     - name: Update UnblockNeteaseMusic
       run: |
         git clone --depth=1 https://github.com/UnblockNeteaseMusic/server.git
-        cd server && zip -r ../UnblockNeteaseMusic.zip . && cd ..
+        git -C server apply ../.github/patches/unblockmusic-dns-startup.patch
+        cd server
+        corepack enable
+        yarn install --immutable
+        yarn build
+        set +e
+        timeout --signal=TERM 10s node app.js -a 127.0.0.1 -o pyncmd -p 19877:19878 >../server-smoke.log 2>&1
+        status=$?
+        set -e
+        cat ../server-smoke.log
+        if [ "$status" -ne 124 ] || ! grep -q "HTTP Server running" ../server-smoke.log; then
+          echo "UnblockNeteaseMusic failed to start"
+          exit 1
+        fi
+        cd ..
+        cd server && zip -r -q ../UnblockNeteaseMusic.zip . -x ".git/*" ".yarn/cache/*" ".yarn/unplugged/*" ".pnp.*" && cd ..
         
     - name: Decompile and modify
       run: |
         ./apktool d original.apk -o decoded
+        python3 .github/scripts/guard-empty-xposed-class-names.py decoded
         cp UnblockNeteaseMusic.zip decoded/assets/
         
     - name: Rebuild APK
